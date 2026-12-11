@@ -1,6 +1,7 @@
 // Simulating TPC evolution using a Wright-Fisher model, assuming CTmin and B are polygenic traits.
 
 initialize() {
+	initializeSLiMOptions(keepPedigrees = T);
 	initializeTreeSeq();	
 	
 	// Define default parameter values. Each can be modified when this script is run on command line.
@@ -183,6 +184,11 @@ mutationEffect(m3) { return 1.0; }
 	log.addCustomColumn("B_CTmin_cov", "cov(p1.individuals.getValue(\"B\"), p1.individuals.getValue(\"CTmin\"));");
 	// recording mean and standard deviation of fitness
 	log.addMeanSDColumns("fitness", "p1.individuals.getValue(\"fitness\");");
+	log.addCustomColumn("q0_repOut", "quantile(p1.lifetimeReproductiveOutput)[0];");
+	log.addCustomColumn("q1_repOut", "quantile(p1.lifetimeReproductiveOutput)[1];");
+	log.addCustomColumn("q2_repOut", "quantile(p1.lifetimeReproductiveOutput)[2];");
+	log.addCustomColumn("q3_repOut", "quantile(p1.lifetimeReproductiveOutput)[3];");
+	log.addCustomColumn("q4_repOut", "quantile(p1.lifetimeReproductiveOutput)[4];");
 	
 	// create a csv file with a header for B and CTmin that will be updated in the final 100 generations
 	writeFile(OUTDIR+"/"+OUTNAME+".csv", "cycle,B,CTmin");
@@ -211,6 +217,7 @@ mutationEffect(m3) { return 1.0; }
 		defineGlobal("GEN_LEN", gen_len(next_first_temp));
 	
 	}
+	catn("quantile of reproductive output "+ quantile(p1.lifetimeReproductiveOutput));
 }
 
 fitnessEffect() {
