@@ -571,6 +571,130 @@ if __name__ == '__main__':
                             save_path='../figures/Fig4-boxplot.png')
 
 # %%
+# Figure 5
+sine4_params = pd.read_csv("../scripts/01_prepare_input_parameters/sine4_params.csv")
+
+# Oligogenic -> polygenic gradient (MU x QTN_var held so mutational input variance is ~constant
+# for the last 3 combos; MU=1e-8/QTN_var=25 is a higher-variance oligogenic extreme). REC=1e-8 for all.
+MU_AND_QTN_VAR = [(1e-7, 0.05), (1e-6, 0.005), (1e-5, 0.0005)]
+architecture_labels = ['weakly polygenic', 'moderately polygenic', 'highly polygenic']
+# architecture_labels = [f"MU={mu}, QTN_var={v}" for mu, v in MU_AND_QTN_VAR]
+architecture_colors = ['tab:blue', 'tab:orange', 'tab:green']
+
+def paired_lag(follower_days, leader_days, max_lag=180):
+    """Mean number of days each follower peak/trough occurs after the nearest preceding leader
+    peak/trough. Peak-finding can return unequal counts near the window edges, so pair by nearest
+    preceding occurrence (searchsorted) rather than assuming aligned array positions, and drop any
+    unmatched edge peaks (lag outside [0, max_lag])."""
+    lags = []
+    for d in follower_days:
+        idx = np.searchsorted(leader_days, d, side='right') - 1
+        if idx < 0:
+            continue
+        lag = d - leader_days[idx]
+        if 0 <= lag <= max_lag:
+            lags.append(lag)
+    return np.mean(lags)
+
+
+def measure_metrics(row):
+    """Amplitude and winter/summer lag of CTmin relative to Temp, averaged over the last 10 annual cycles."""
+    log = pd.read_csv(f"{datadir}/{row.OUTNAME}.txt")
+    # last 10 years (1 yr = 360 generations = 3600 days) for a robust multi-cycle average
+    log2 = log[log.cycle - max(log.cycle) > -360 * 10]
+
+    Temp_maxs = scipy.signal.find_peaks(log2.Temp, distance=30)[0]
+    Temp_mins = scipy.signal.find_peaks(-log2.Temp, distance=30)[0]
+    CTmin_maxs = scipy.signal.find_peaks(log2.CTmin_mean, distance=30, height=log2.CTmin_mean.mean())[0]
+    CTmin_mins = scipy.signal.find_peaks(-log2.CTmin_mean, distance=30, height=-log2.CTmin_mean.mean())[0]
+    CTmax_maxs = scipy.signal.find_peaks(log2.CTmax_mean, distance=30, height=log2.CTmax_mean.mean())[0]
+    CTmax_mins = scipy.signal.find_peaks(-log2.CTmax_mean, distance=30, height=-log2.CTmax_mean.mean())[0]
+
+    days = log2.day.values
+    ctmin = log2.CTmin_mean.values
+    ctmax = log2.CTmax_mean.values
+    return pd.Series({
+        'CTmin_winter_lag': paired_lag(days[CTmin_mins], days[Temp_mins]),
+        'CTmin_summer_lag': paired_lag(days[CTmin_maxs], days[Temp_maxs]),
+        'CTmin_amplitude': np.mean(ctmin[CTmin_maxs]) - np.mean(ctmin[CTmin_mins]),
+        'CTmax_winter_lag': paired_lag(days[CTmax_mins], days[Temp_mins]),
+        'CTmax_summer_lag': paired_lag(days[CTmax_maxs], days[Temp_maxs]),
+        'CTmax_amplitude': np.mean(ctmax[CTmax_maxs]) - np.mean(ctmax[CTmax_mins]),
+
+    })
+
+# --- Effect of polygenicity (REC held at 1e-8), one box per architecture, one point per seed ---
+architecture_metrics = {label: {'CTmin_amplitude': [], 
+                                'CTmin_winter_lag': [], 
+                                'CTmin_summer_lag': [], 
+                                'CTmax_amplitude': [], 
+                                'CTmax_winter_lag': [], 
+                                'CTmax_summer_lag': []} for label in architecture_labels}
+for (mu, qtn_var), label in zip(MU_AND_QTN_VAR, architecture_labels):
+    rows = sine4_params[(sine4_params.MU == mu) & (sine4_params.QTN_var == qtn_var) & (sine4_params.RECOMBINATION_RATE == 1e-8)]
+    for _, row in rows.iterrows():
+        m = measure_metrics(row)
+        for key in ('CTmin_amplitude', 'CTmin_winter_lag', 'CTmin_summer_lag', 'CTmax_amplitude', 'CTmax_winter_lag', 'CTmax_summer_lag'):
+            architecture_metrics[label][key].append(m[key])
+
+metric_titles = [('CTmin_amplitude', 'Amplitude of CTmin (°C)'), 
+                 ('CTmin_winter_lag', 'Winter lag of CTmin (days)'), 
+                 ('CTmin_summer_lag', 'Summer lag of CTmin(days)'), 
+                 ('CTmax_amplitude', 'Amplitude of CTmax (°C)'), 
+                 ('CTmax_winter_lag', 'Winter lag of CTmax (days)'), 
+                 ('CTmax_summer_lag', 'Summer lag of CTmax (days)')]
+
+fig, ax = plt.subplots(nrows=2, ncols=3, figsize=(18, 15))
+for i, (key, ylabel) in enumerate(metric_titles):
+    bp = ax.flat[i].boxplot([architecture_metrics[label][key] for label in architecture_labels],
+                        tick_labels=architecture_labels, patch_artist=True)
+    for patch, color in zip(bp['boxes'], architecture_colors):
+        patch.set_facecolor(color)
+        patch.set_alpha(0.5)
+    ax.flat[i].set_ylabel(ylabel, fontsize=22)
+    ax.flat[i].tick_params(axis='y', labelsize=20)
+    ax.flat[i].tick_params(axis='x', labelsize=22, labelrotation=30)
+    for tick in ax.flat[i].get_xticklabels():
+        tick.set_ha('right')
+fig.tight_layout()
+fig.savefig(f"{datadir}/../figures/sine4_polygenicity_boxplot.pdf")
+
+# %%
+# Figure 6
+# --- Effect of recombination rate, holding genetic architecture fixed at MU=1e-7, QTN_var=0.05 ---
+REC_variants = [1e-8, 1e-4]
+recomb_labels = [f"REC={r}" for r in REC_variants]
+recomb_colors = ['tab:blue', 'tab:orange']
+recomb_metrics = {label: {'CTmin_amplitude': [], 
+                                'CTmin_winter_lag': [], 
+                                'CTmin_summer_lag': [], 
+                                'CTmax_amplitude': [], 
+                                'CTmax_winter_lag': [], 
+                                'CTmax_summer_lag': []} for label in recomb_labels}
+
+
+for r, label in zip(REC_variants, recomb_labels):
+    rows = sine4_params[(sine4_params.MU == 1e-7) & (sine4_params.QTN_var == 0.05) & (sine4_params.RECOMBINATION_RATE == r)]
+    for _, row in rows.iterrows():
+        m = measure_metrics(row)
+        for key in ('CTmin_amplitude', 'CTmin_winter_lag', 'CTmin_summer_lag', 'CTmax_amplitude', 'CTmax_winter_lag', 'CTmax_summer_lag'):
+            recomb_metrics[label][key].append(m[key])
+
+fig, ax = plt.subplots(nrows=2, ncols=3, figsize=(12, 10))
+fig.suptitle("Effect of recombination rate (MU=1e-7, QTN_var=0.05)")
+for i, (key, ylabel) in enumerate(metric_titles):
+    bp = ax.flat[i].boxplot([recomb_metrics[label][key] for label in recomb_labels],
+                        tick_labels=recomb_labels, patch_artist=True)
+    for patch, color in zip(bp['boxes'], recomb_colors):
+        patch.set_facecolor(color)
+        patch.set_alpha(0.5)
+    ax.flat[i].set_ylabel(ylabel)
+fig.tight_layout()
+fig.savefig(f"{datadir}/../figures/sine4_recomb_boxplot.pdf")
+
+
+
+# %%
 # Save path to all data files needed for this script
 datadir = os.path.abspath("../data")
 needed = sorted(p for p in _accessed if p.startswith(datadir))
