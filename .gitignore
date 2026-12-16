@@ -22,6 +22,8 @@ slim/master_WF_modified.slim
 
 # In general, don't track data files. 
 data/*
+data_for_figures/*
+data_for_figures_zips/*
 # List any files that we should keep in github
 !data/data_for_main_figures.txt
 !data/data_for_SI_figures.txt

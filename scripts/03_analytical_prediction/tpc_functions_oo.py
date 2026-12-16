@@ -4,6 +4,7 @@ import numpy as np
 from scipy import optimize
 import scipy
 from scipy.integrate import solve_ivp, quad, dblquad
+import scipy.stats, scipy.special
 
 class tpc_functions:
     """
@@ -181,7 +182,7 @@ class tpc_functions:
     
     def dw_CTmax_dCTmin(self, CTmin, B):
         '''
-        return partial w_CTmax / partial B
+        return partial w_CTmax / partial CTmin
         '''
         CTmax = CTmin + B
         return -1 / self.Delta_CTmax * self.w_CTmax(CTmax) * (1 - self.w_CTmax(CTmax))
@@ -237,59 +238,45 @@ class tpc_functions:
                 ) * self.w_B(B)
         return out
 
-    def dexpected_w_TPC_recovery_dB(self, muT, sigmaT, CTmin, B):
-        '''
-        return partial E[w_TPC] / partial B, using recovery model.
-        Simply integrate dw_TPC_dB over normal distribution p(T) = Norm(muT, sigmaT)
-        '''
-        CTmax = CTmin + B
-        def integrand(T):
-            return self.dw_TPC_dB(T=T, CTmin=CTmin, B=B) * scipy.stats.norm.pdf(T, loc=muT, scale=sigmaT)
-        out = quad(integrand, muT-sigmaT * 5, CTmax)
-        return out[0]
-
-    def dexpected_w_TPC_no_recovery_dB(self, muT, sigmaT, CTmin, B):
-        '''
-        return partial E[w_TPC] / partial B, using no-recovery model.
-        Both C and E[w_TPC]_recovery depends on B, so output is  partial C / dB * E[w_TPC]_recovery + C * partial E[w_TPC]_recovery / partial dB.
-        '''
-        CTmax = CTmin + B
+    # log-fitness selection gradients (see eq. S9)
+    def _C_and_dlnC_dr(self, r):
+        """C (eq. S6) and d ln C / dr, from the polynomial form (no 0/0 as r -> 1)."""
         nr = self.num_days_per_gen
-        r = scipy.stats.norm.cdf(CTmax, muT, sigmaT)
-        if (1 - r) < np.finfo(np.float64).tiny:
-            C = 1
-            dC_dB = 1/2 * (nr - 1) * scipy.stats.norm.pdf(CTmax, loc=muT, scale=sigmaT)
-        else:
-            C = (1 - nr * r ** (nr - 1) + (-1 + nr) * r ** nr) / (nr * (1 - r)) + r ** (nr - 1)
-            dC_dB = ((nr - 1) * r ** nr - nr * r ** (nr - 1) + 1) / (nr * (1 - r) ** 2) * scipy.stats.norm.pdf(CTmax, loc=muT, scale=sigmaT)
-        output = dC_dB * self.expected_w_TPC_recovery(CTmin=CTmin, B=B, muT=muT, sigmaT=sigmaT) + C * self.dexpected_w_TPC_recovery_dB(CTmin=CTmin, B=B, muT=muT, sigmaT=sigmaT)
-        return output
+        k = np.arange(nr)
+        S  = np.sum(k * r ** np.clip(k - 1, 0, None))            # sum_{k=0}^{nr-1} k r^{k-1}
+        dS = np.sum(k * (k - 1) * r ** np.clip(k - 2, 0, None))
+        C  = (1 - r) / nr * S + r ** (nr - 1)
+        dC = (-S + (1 - r) * dS) / nr + (nr - 1) * r ** max(nr - 2, 0)
+        return C, dC / C
 
-    def dexpected_w_TPC_recovery_dCTmin(self, muT, sigmaT, CTmin, B):
-        '''
-        return partial E[w_TPC] / partial CTmin for recovery model 
-        '''
+    def _scaled_moments(self, muT, sigmaT, CTmin, B):
+        """E[w_TPC], dE/dCTmin, dE/dB (recovery model), all multiplied by one common
+        constant so nothing underflows; their ratios are exact."""
         CTmax = CTmin + B
-        def integrand(T):
-            return self.dw_TPC_dCTmin(T=T, CTmin=CTmin, B=B) * scipy.stats.norm.pdf(T, loc=muT, scale=sigmaT)
-        out = quad(integrand, muT - sigmaT * 5, CTmax)
-        return out[0]
+        lref = scipy.stats.norm.logpdf(np.clip(muT, CTmin, CTmax), muT, sigmaT)
+        p = lambda T: np.exp(scipy.stats.norm.logpdf(T, muT, sigmaT) - lref)
+        kw = dict(epsabs=0, epsrel=1e-10, limit=200, points=[CTmin + 2 / 3 * B])
+        E  = quad(lambda T: float(self.w_TPC(B=B, CTmin=CTmin, T=T)) * p(T), CTmin, CTmax, **kw)[0]
+        dC = quad(lambda T: self.dw_TPC_dCTmin(CTmin=CTmin, B=B, T=T) * p(T), CTmin, CTmax, **kw)[0]
+        dB = quad(lambda T: self.dw_TPC_dB(CTmin=CTmin, B=B, T=T) * p(T), CTmin, CTmax, **kw)[0]
+        # Leibniz term: the lower limit CTmin moves with CTmin (w_TPC(CTmax)=0, so no upper term)
+        dC -= float(self.w_TPC(B=B, CTmin=CTmin, T=CTmin)) * p(CTmin)
+        return E, dC, dB
 
-    def dexpected_w_TPC_no_recovery_dCTmin(self, muT, sigmaT, CTmin, B):
-        '''
-        return partial E[w_TPC] / partial CTmin for no recovery model.
-        '''
+    def dlog_expected_w_TPC_recovery(self, muT, sigmaT, CTmin, B):
+        E, dC, dB = self._scaled_moments(muT, sigmaT, CTmin, B)
+        if not E > 0:
+            return 0.0, 0.0
+        return dC / E, dB / E
+
+    def dlog_expected_w_TPC_no_recovery(self, muT, sigmaT, CTmin, B):
+        sC, sB = self.dlog_expected_w_TPC_recovery(muT, sigmaT, CTmin, B)
         CTmax = CTmin + B
-        nr = self.num_days_per_gen
         r = scipy.stats.norm.cdf(CTmax, muT, sigmaT)
-        if (1 - r) < np.finfo(np.float64).tiny:
-            C = 1
-            dC_dCTmin = 1/2 * (nr - 1) * scipy.stats.norm.pdf(CTmax, loc=muT, scale=sigmaT)
-        else:
-            C = (1 - nr * r ** (nr - 1) + (-1 + nr) * r ** nr) / (nr * (1 - r)) + r ** (nr - 1)
-            dC_dCTmin = ((nr - 1) * r ** nr - nr * r ** (nr - 1) + 1) / (nr * (1 - r) ** 2) * scipy.stats.norm.pdf(CTmax, loc=muT, scale=sigmaT)
-        output = dC_dCTmin * self.expected_w_TPC_recovery(CTmin=CTmin, B=B, muT=muT, sigmaT=sigmaT) + C * self.dexpected_w_TPC_recovery_dCTmin(CTmin=CTmin, B=B, muT=muT, sigmaT=sigmaT)
-        return output
+        _, dlnC_dr = self._C_and_dlnC_dr(r)
+        dlnC = dlnC_dr * scipy.stats.norm.pdf(CTmax, muT, sigmaT)   # dr/dCTmin = dr/dB = pdf(CTmax)
+        return sC + dlnC, sB + dlnC
+
 
     def CTmin_B_traj_fixed_T(self, CTmin0, B0, T, t_end=1e9, method="BDF"):
         '''
@@ -312,19 +299,8 @@ class tpc_functions:
         '''
         def ode(t, z):
             CTmin, B = z
-            x = self.dexpected_w_TPC_recovery_dCTmin(
-                        muT=muT,
-                        sigmaT=sigmaT,
-                        CTmin=CTmin,
-                        B=B
-                    )
-            y = self.dexpected_w_TPC_recovery_dB(
-                        muT=muT,
-                        sigmaT=sigmaT,
-                        CTmin=CTmin,
-                        B=B
-                    )
-            return [x,y]
+            x, y = self.dlog_expected_w_TPC_recovery(muT=muT, sigmaT=sigmaT, CTmin=CTmin, B=B)
+            return [x, y]
         sol = solve_ivp(ode, [0, t_end], [CTmin0, B0], method=method, dense_output=True)
         return sol
 
@@ -336,21 +312,7 @@ class tpc_functions:
         '''
         def ode(t, z):
             CTmin, B = z
-            x = self.dexpected_w_TPC_no_recovery_dCTmin(
-                        muT=muT,
-                        sigmaT=sigmaT,
-                        CTmin=CTmin,
-                        B=B
-                    )
-            y = self.dexpected_w_TPC_no_recovery_dB(
-                        muT=muT,
-                        sigmaT=sigmaT,
-                        CTmin=CTmin,
-                        B=B
-                    )
-            return [x,y]
+            x, y = self.dlog_expected_w_TPC_no_recovery(muT=muT, sigmaT=sigmaT, CTmin=CTmin, B=B)
+            return [x, y]
         sol = solve_ivp(ode, [0, t_end], [CTmin0, B0], method=method, dense_output=True)
         return sol
-
-
-    

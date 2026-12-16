@@ -688,7 +688,7 @@ ax2 = ax.twinx()
 ax2.plot(log2.day_from_end_of_sim, log2.Temp, color='tab:grey', linestyle='--')
 ax.set_xlim((-720, 0))
 ax.tick_params(axis='y', labelcolor='tab:blue')
-
+ax.set_yscale('log')
 ax2.tick_params(axis='y', labelcolor='tab:grey')
 ax.set_ylabel("Var(fitness) / Mean(fitness)", color='tab:blue')
 ax2.set_ylabel("Body Temperature", color='tab:grey')
@@ -696,6 +696,98 @@ ax.set_xlabel("Days from the end of simulation")
 ax.set_xticks(np.arange(-720, 1, 90))
 fig.savefig("../figures/SI_fig_summer_winter_var_w.pdf")
 #
+# %%
+# Figure S9b
+# Compare mean population fitness trajectories for sine4 polygenicity classes.
+sine4_params = pd.read_csv("../scripts/01_prepare_input_parameters/sine4_params.csv")
+polygenicity_classes = [
+    ("weakly polygenic", 1e-7, 0.05, "tab:blue"),
+    ("moderately polygenic", 1e-6, 0.005, "tab:orange"),
+    ("highly polygenic", 1e-5, 0.0005, "tab:green"),
+]
+
+fig, ax = plt.subplots(figsize=(10,5))
+
+# Keep only the last 10 years and average across seeds by day-from-end.
+temp_for_overlay = None
+for label, mu, qtn_var, color in polygenicity_classes:
+    rows = sine4_params[(sine4_params.MU == mu) & (sine4_params.QTN_var == qtn_var) & (sine4_params.RECOMBINATION_RATE == 1e-8)]
+    logs = []
+    for _, row in rows.iterrows():
+        log_i = pd.read_csv(f"{datadir}{row.OUTNAME}.txt")
+        log_i["day_from_end_of_sim"] = log_i.day - max(log_i.day)
+        log_i = log_i[log_i.day_from_end_of_sim > -3601].copy()
+        logs.append(log_i[["day_from_end_of_sim", "fitness_mean", "Temp"]])
+
+    log_concat = pd.concat(logs, axis=0, ignore_index=True)
+    fit_mean_by_day = log_concat.groupby("day_from_end_of_sim", as_index=False)["fitness_mean"].mean()
+    ax.plot(fit_mean_by_day.day_from_end_of_sim,
+            fit_mean_by_day.fitness_mean,
+            color=color,
+            linestyle='-',
+            label=label)
+
+    if temp_for_overlay is None:
+        temp_for_overlay = log_concat.groupby("day_from_end_of_sim", as_index=False)["Temp"].mean()
+
+ax2 = ax.twinx()
+ax2.plot(temp_for_overlay.day_from_end_of_sim,
+         temp_for_overlay.Temp,
+         color='tab:grey',
+         linestyle='--')
+
+ax.set_xlim((-720, 0))
+ax.set_ylabel("Mean population fitness")
+ax2.set_ylabel("Body Temperature", color='tab:grey')
+ax2.tick_params(axis='y', labelcolor='tab:grey')
+ax.set_xlabel("Days from the end of simulation")
+ax.set_xticks(np.arange(-720, 1, 90))
+ax.legend(loc='lower left')
+fig.savefig("../figures/SI_fig_sine4_polygenicity_fitness.pdf")
+
+# %%
+# Figure S9c
+# Compare Var(fitness)/Mean(fitness) trajectories for sine4 polygenicity classes.
+fig, ax = plt.subplots(figsize=(10,5))
+
+temp_for_overlay = None
+for label, mu, qtn_var, color in polygenicity_classes:
+    rows = sine4_params[(sine4_params.MU == mu) & (sine4_params.QTN_var == qtn_var) & (sine4_params.RECOMBINATION_RATE == 1e-8)]
+    logs = []
+    for _, row in rows.iterrows():
+        log_i = pd.read_csv(f"{datadir}{row.OUTNAME}.txt")
+        log_i["day_from_end_of_sim"] = log_i.day - max(log_i.day)
+        log_i = log_i[log_i.day_from_end_of_sim > -3601].copy()
+        log_i["var_over_mean"] = (log_i.fitness_sd ** 2) / log_i.fitness_mean
+        logs.append(log_i[["day_from_end_of_sim", "var_over_mean", "Temp"]])
+
+    log_concat = pd.concat(logs, axis=0, ignore_index=True)
+    var_over_mean_by_day = log_concat.groupby("day_from_end_of_sim", as_index=False)["var_over_mean"].mean()
+    ax.plot(var_over_mean_by_day.day_from_end_of_sim,
+            var_over_mean_by_day.var_over_mean,
+            color=color,
+            linestyle='-',
+            label=label)
+
+    if temp_for_overlay is None:
+        temp_for_overlay = log_concat.groupby("day_from_end_of_sim", as_index=False)["Temp"].mean()
+
+ax2 = ax.twinx()
+ax2.plot(temp_for_overlay.day_from_end_of_sim,
+         temp_for_overlay.Temp,
+         color='tab:grey',
+         linestyle='--')
+
+ax.set_xlim((-720, 0))
+ax.set_yscale('log')
+ax.set_ylabel("Var(fitness) / Mean(fitness)")
+ax2.set_ylabel("Body Temperature", color='tab:grey')
+ax2.tick_params(axis='y', labelcolor='tab:grey')
+ax.set_xlabel("Days from the end of simulation")
+ax.set_xticks(np.arange(-720, 1, 90))
+ax.legend(loc='lower left')
+fig.savefig("../figures/SI_fig_sine4_polygenicity_var_over_mean.pdf")
+
 #  %%
 # Figure S10
 # Let's use the B and CTmin list
@@ -736,6 +828,16 @@ ax[1].set_xlabel("Fitness")
 ax[0].set_xlabel("Body Temperature")
 ax[0].set_ylim((0,1))
 fig.savefig("../figures/SI_asymmetric_TPC.pdf", bbox_inches='tight')
+
+# Histogram of relative fitness (normalized by the mean)
+fig, ax = plt.subplots(nrows=1, ncols=2, figsize=(10,4))
+ax[0].hist(high_temp_fitness_list / np.mean(high_temp_fitness_list), label='Temp ~ N(35, 1)', color='tab:orange')
+ax[1].hist(low_temp_fitness_list / np.mean(low_temp_fitness_list), label='Temp ~ N(0, 1)', color = 'tab:blue')
+ax[0].set_ylabel("Counts")
+ax[0].set_xlabel("Relative fitness")
+ax[1].set_xlabel("Relative fitness")
+
+
 # %%
 # Figure S11
 import itertools
@@ -936,25 +1038,47 @@ ax[0].plot(Tlist,
     color='tab:blue',
     linestyle='dotted',
     label=f'autocorrelated VT, winter sample')
+CTmin_pt = np.array(log_new.CTmin_mean)[-1-sample1]
+ax[0].scatter(CTmin_pt, 
+    tpc_object.w_TPC(B=np.array(log_new.B_mean)[-1-sample1], 
+        CTmin=np.array(log_new.CTmin_mean)[-1-sample1], 
+        T=CTmin_pt),
+    color='tab:blue')
+
 print(f"B={np.array(log_new.B_mean)[-1-sample1]}")
 print(f"CTmin={np.array(log_new.CTmin_mean)[-1-sample1]}")
 ax[0].plot(Tlist, 
     tpc_object.w_TPC(B=np.array(log_new.B_mean)[-1-sample2], 
         CTmin=np.array(log_new.CTmin_mean)[-1-sample2], 
         T=Tlist),
-    linestyle='--',
+    linestyle='--', color='tab:cyan',
     label=f'autocorrelated VT, summer sample')
+
+
+CTmin_pt = np.array(log_new.CTmin_mean)[-1-sample2]
+ax[0].scatter(CTmin_pt, 
+    tpc_object.w_TPC(B=np.array(log_new.B_mean)[-1-sample2], 
+        CTmin=np.array(log_new.CTmin_mean)[-1-sample2], 
+        T=CTmin_pt),
+    color='tab:cyan')
 
 print(f"B summer={np.array(log_new.B_mean)[-1-sample2]}")
 print(f"CTmin={np.array(log_new.CTmin_mean)[-1-sample2]}")
 ax[0].plot(Tlist, 
     tpc_object.w_TPC(B=np.array(log2.B_mean)[-1], 
         CTmin=np.array(log2.CTmin_mean)[-1], 
-        T=Tlist),
+        T=Tlist), color='tab:orange',
     label='non-autocorrelated VT')
+CTmin_pt = np.array(log2.CTmin_mean)[-1]
+ax[0].scatter(CTmin_pt, 
+    tpc_object.w_TPC(B=np.array(log2.B_mean)[-1], 
+        CTmin=np.array(log2.CTmin_mean)[-1], 
+        T=CTmin_pt),
+    color='tab:orange')
+
 ax[0].plot(Tlist, 
     tpc_object.w_TPC(B=B_opt, CTmin=CTmin_opt, T=Tlist), 
-    label='Theory')
+    label='Theory', color='tab:green')
 ax[0].set_xlim((Tlist[0], Tlist[-1]))
 ax[0].set_title("Avg. evolved TPC using VT timeseries", fontsize=25)
 ax[0].set_xlabel("Temperature", fontsize=25)
@@ -1059,7 +1183,7 @@ print(QTN_df)
 # Table S2
 from scipy.signal import lfilter
 # Function for finding equilibration time.
-# We fine when fitness has gotten 99% close to the final value for the first time, using the smoothed out fitness curve. 
+# We find when fitness has gotten 99% close to the final value for the first time, using the smoothed out fitness curve. 
 def fit_t_equil(row):
     log = pd.read_csv(f"{datadir}{row.OUTNAME}.txt", sep=',')
     log = log.loc[log.cycle > 5000].reset_index(drop=True)
